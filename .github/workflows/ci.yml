@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # Allow manually building (and publishing images for) any branch
+  workflow_dispatch:
 
 env:
   CARGO_INCREMENTAL: 0
@@ -135,11 +137,11 @@ jobs:
       contents: read
       # push to ghcr.io
       packages: write
-    # Only run image uploads from the main repository
+    # Publish to the GHCR of the repository the workflow runs in (upstream or a
+    # fork). Pull requests from other repositories can't push packages.
     if: |
-      github.repository == 'helium/gateway-rs' && 
-      (github.event_name != 'pull_request' || 
-       github.event.pull_request.head.repo.full_name == 'helium/gateway-rs')
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - name: Setup | Cancel Previous Runs
         uses: styfle/cancel-workflow-action@0.11.0
@@ -163,13 +165,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Setup | Image Name
+        # GHCR image names must be lowercase
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> $GITHUB_ENV
+
       - name: Setup | Image Tag
         if: github.event_name == 'pull_request'
         run: echo "image_tag=PR${{ github.event.pull_request.number }}-$(git rev-parse --short ${{ github.event.pull_request.head.sha }})" >> $GITHUB_ENV
 
       - name: Setup | Image Tag
         if: github.event_name != 'pull_request'
-        run: echo "image_tag=$(git describe)" >> $GITHUB_ENV
+        # Falls back to the short sha when the repository has no tags (forks)
+        run: echo "image_tag=$(git describe --always)" >> $GITHUB_ENV
+
+      - name: Setup | Branch Tag
+        if: github.ref_type == 'branch' && github.event_name != 'pull_request'
+        run: |
+          branch="${GITHUB_REF_NAME//[^a-zA-Z0-9_.-]/-}"
+          echo "branch_tag=${{ env.image }}:${branch}" >> $GITHUB_ENV
 
       # We publish all builds, tagged by PR or git describe.
       - name: Build | Test Image
@@ -184,7 +197,9 @@ jobs:
           labels: |
             VERSION=${{ env.image_tag }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          tags: ghcr.io/helium/gateway-rs:${{ env.image_tag }}
+          tags: |
+            ${{ env.image }}:${{ env.image_tag }}
+            ${{ env.branch_tag }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -203,7 +218,7 @@ jobs:
             VERSION=${{ github.ref_name }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           tags: |
-            ghcr.io/helium/gateway-rs:${{ github.ref_name }}
-            ghcr.io/helium/gateway-rs:latest
+            ${{ env.image }}:${{ github.ref_name }}
+            ${{ env.image }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max

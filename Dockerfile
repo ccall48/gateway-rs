@@ -78,6 +78,9 @@ RUN mv target/$(cat rust_target.txt)/release/helium_gateway .
 FROM alpine:3.17.3
 ENV RUST_BACKTRACE=1
 ENV GW_LISTEN="0.0.0.0:1680"
+# Serve stats (/metrics, /stats) on all container interfaces so they can be
+# reached when the port is published (e.g. -p 4468:4468)
+ENV GW_METRICS_LISTEN="0.0.0.0:4468"
 ARG TARGETPLATFORM
 
 # We will never enable TPM on anything other than x86
