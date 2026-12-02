@@ -28,6 +28,7 @@ pub async fn run(shutdown: &triggered::Listener, settings: &Settings) -> Result 
         beacon_tx,
     )
     .await?;
+    stats::stats().set_gateway_info(settings.keypair.public_key());
     let api = LocalServer::new(region_rx.clone(), router_tx.clone(), settings)?;
     info!(
         version = %settings::version().to_string(),

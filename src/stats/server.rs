@@ -1,7 +1,11 @@
 //! A minimal local HTTP server exposing gateway statistics.
 //!
+//! * `GET /`        - Web dashboard (`dashboard/index.html`)
 //! * `GET /metrics` - Prometheus text exposition format
 //! * `GET /stats`   - JSON [`StatsSnapshot`](super::StatsSnapshot)
+//!
+//! Responses carry permissive CORS headers so a single dashboard page can
+//! poll several gateways. All endpoints are read-only.
 //!
 //! The server is intentionally tiny (no HTTP library dependency) since it
 //! only serves two read-only documents to local scrapers and the CLI.
@@ -17,6 +21,7 @@ use tracing::{debug, info, warn};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REQUEST_SIZE: usize = 8 * 1024;
+const DASHBOARD: &str = include_str!("../../dashboard/index.html");
 
 /// Runs the stats HTTP server and the optional periodic summary logger until
 /// shutdown. Failure to bind the listen address is logged but is not fatal so
@@ -95,6 +100,10 @@ async fn handle_connection(mut stream: TcpStream) -> std::io::Result<()> {
     let (method, target) = (parts.next(), parts.next().unwrap_or("/"));
     let path = target.split('?').next().unwrap_or(target);
 
+    if method == Some("OPTIONS") {
+        // CORS preflight
+        return respond(&mut stream, "204 No Content", "text/plain", "").await;
+    }
     if !matches!(method, Some("GET") | Some("HEAD")) {
         return respond(&mut stream, "405 Method Not Allowed", "text/plain", "").await;
     }
@@ -108,10 +117,7 @@ async fn handle_connection(mut stream: TcpStream) -> std::io::Result<()> {
             "application/json",
             serde_json::to_string(&stats().snapshot()).unwrap_or_default(),
         ),
-        "/" => (
-            "text/plain; charset=utf-8",
-            "helium_gateway stats: /metrics (prometheus), /stats (json)\n".to_string(),
-        ),
+        "/" | "/index.html" | "/dashboard" => ("text/html; charset=utf-8", DASHBOARD.to_string()),
         _ => return respond(&mut stream, "404 Not Found", "text/plain", "not found\n").await,
     };
     let body = if head_only { "" } else { body.as_str() };
@@ -125,7 +131,7 @@ async fn respond(
     body: &str,
 ) -> std::io::Result<()> {
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes()).await?;

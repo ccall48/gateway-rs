@@ -451,6 +451,7 @@ While running, the gateway collects LoRaWAN, RF and service statistics and
 serves them on a local HTTP endpoint (default `127.0.0.1:4468`, configured in
 the `[metrics]` section of the settings file):
 
+- `GET /` serves a web dashboard (see below).
 - `GET /metrics` returns metrics in Prometheus text format, ready to be scraped.
 - `GET /stats` returns the same statistics as a JSON document.
 
@@ -485,6 +486,33 @@ To print the statistics of a running gateway from the command line:
 
 Setting `log_interval` in the `[metrics]` section also logs a one-line
 summary of activity at that interval in seconds.
+
+#### Dashboard
+
+[`dashboard/index.html`](dashboard/index.html) is a self-contained web page
+for viewing the statistics of one or more gateways. It has no external
+dependencies, so it also works on networks without internet access. Use it in
+either of two ways:
+
+- Open `http://<gateway>:4468/` in a browser. Each gateway serves the
+  dashboard and adds itself on first visit.
+- Open `dashboard/index.html` directly from disk, or host it on any static web
+  server.
+
+Use **Add gateway** to monitor more gateways or locations. The gateway list is
+saved in the browser and can be exported and imported as JSON. Each gateway
+must listen on an address the browser can reach, for example:
+
+```toml
+[metrics]
+listen = "0.0.0.0:4468"
+```
+
+The stats endpoint is read-only and sends CORS headers so that one page can
+poll several gateways. Only expose it on networks you trust: the forwarder
+statistics can include the gateway's GPS position. A dashboard served over
+HTTPS can't poll gateways over plain HTTP, because browsers block mixed
+content.
 
 ## More docs and info
 

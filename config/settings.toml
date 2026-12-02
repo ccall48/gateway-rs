@@ -62,7 +62,8 @@ queue = 20
 [metrics]
 # Whether the stats endpoint is disabled. Defaults to false.
 # disable = false
-# Listen address for the stats endpoint. Defaults to "127.0.0.1:4468"
+# Listen address for the stats endpoint and web dashboard. Defaults to
+# "127.0.0.1:4468". Use "0.0.0.0:4468" to view the dashboard from other hosts.
 listen = "127.0.0.1:4468"
 # Interval in seconds at which to log a one line stats summary. Defaults to 0
 # (disabled).

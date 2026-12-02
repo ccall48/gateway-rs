@@ -87,6 +87,28 @@ impl Stats {
         snapshot
     }
 
+    /// Record the gateway's identity.
+    pub fn set_gateway_info(&self, key: &crate::PublicKey) {
+        use angry_purple_tiger::AnimalName;
+        let key = key.to_string();
+        let name = key
+            .parse::<AnimalName>()
+            .map(|name| name.to_string())
+            .unwrap_or_default();
+        let version = crate::settings::version().to_string();
+        self.update(|s| {
+            s.gateway.key = key;
+            s.gateway.name = name;
+            s.gateway.version = version;
+        })
+    }
+
+    /// Record the gateway's current region.
+    pub fn set_region(&self, region: &crate::RegionParams) {
+        let region = (!region.is_unknown()).then(|| region.region.to_string());
+        self.update(|s| s.gateway.region = region)
+    }
+
     /// Record a received radio packet with a valid CRC and data rate.
     pub fn record_rx(&self, packet: &PacketUp) {
         let mtype = PacketUp::parse_header(packet.payload())
@@ -209,12 +231,27 @@ pub struct StatsSnapshot {
     pub uptime_secs: u64,
     /// Unix timestamp (seconds) the gateway process started
     pub started_at: u64,
+    #[serde(default)]
+    pub gateway: GatewayInfo,
     pub forwarder: ForwarderStats,
     pub uplink: UplinkStats,
     pub rf: RfStats,
     pub downlink: DownlinkStats,
     pub router: RouterStats,
     pub poc: PocStats,
+}
+
+/// Identity of the gateway the statistics belong to.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GatewayInfo {
+    /// Firmware (gateway-rs) version
+    pub version: String,
+    /// Gateway public key (b58)
+    pub key: String,
+    /// Human readable (animal) name derived from the public key
+    pub name: String,
+    /// Current LoRaWAN region, or None while unknown
+    pub region: Option<String>,
 }
 
 /// Statistics about the semtech UDP packet forwarder connection, including the

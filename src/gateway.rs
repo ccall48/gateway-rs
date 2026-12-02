@@ -81,6 +81,7 @@ impl Gateway {
         beacons: beaconer::MessageSender,
     ) -> Result<Self> {
         let region_params = region_watcher::current_value(&region_watch);
+        stats().set_region(&region_params);
         let public_key = settings.keypair.public_key().clone();
         let gateway = Gateway {
             public_key,
@@ -122,6 +123,7 @@ impl Gateway {
                             info!(region = RegionParams::to_string(&new_region_params), "region updated");
                         }
                         self.region_params = new_region_params;
+                        stats().set_region(&self.region_params);
                     }
                     Err(_) => warn!("region watch disconnected")
                 },
