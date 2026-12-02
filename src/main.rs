@@ -28,6 +28,7 @@ pub enum Cmd {
     Info(cmd::info::Cmd),
     Server(cmd::server::Cmd),
     Add(Box<cmd::add::Cmd>),
+    Stats(cmd::stats::Cmd),
 }
 
 fn setup_tracing(settings: &Settings) -> tracing_appender::non_blocking::WorkerGuard {
@@ -105,6 +106,7 @@ pub async fn run(cli: Cli, settings: Settings, shutdown_listener: &triggered::Li
         Cmd::Key(cmd) => cmd.run(settings).await,
         Cmd::Info(cmd) => cmd.run(settings).await,
         Cmd::Add(cmd) => cmd.run(settings).await,
+        Cmd::Stats(cmd) => cmd.run(settings).await,
         Cmd::Server(cmd) => cmd.run(shutdown_listener, settings).await,
     }
 }

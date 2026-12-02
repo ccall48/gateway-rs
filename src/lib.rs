@@ -12,6 +12,7 @@ pub mod region_watcher;
 pub mod server;
 pub mod service;
 pub mod settings;
+pub mod stats;
 pub mod sync;
 
 mod api;

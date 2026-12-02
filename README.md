@@ -293,6 +293,7 @@ Commands:
   info    Info command. Retrieve all or a subset of information from the running service
   server  Run the gateway service
   add     Construct an add gateway transaction for this gateway
+  stats   Stats command. Retrieve LoRaWAN, RF and service statistics from the running gateway
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -302,8 +303,8 @@ Options:
   -V, --version    Print version
 ```
 
-As you can see, apart from the `help` command, there are four core subcommands
-that you can pass: `key`, `info`, `server` and `add`. The descriptions of what these
+As you can see, apart from the `help` command, there are five core subcommands
+that you can pass: `key`, `info`, `server`, `add` and `stats`. The descriptions of what these
 subcommands do is shown in brief in the above help output, and are explained in
 more detail in the sections below.
 
@@ -443,6 +444,47 @@ However as discussed above you can also pass the `-c` option to tell the service
 ```
 ./helium_gateway -c /location/of/config/file server
 ```
+
+### Gateway statistics
+
+While running, the gateway collects LoRaWAN, RF and service statistics and
+serves them on a local HTTP endpoint (default `127.0.0.1:4468`, configured in
+the `[metrics]` section of the settings file):
+
+- `GET /metrics` returns metrics in Prometheus text format, ready to be scraped.
+- `GET /stats` returns the same statistics as a JSON document.
+
+The statistics include:
+
+- **Packet forwarder**: connection state, connects and disconnects, and totals
+  from the forwarder's own `stat` reports (`rxnb`, `rxok`, `rxfw`, `dwnb`,
+  `txnb`), plus the last ack ratio and concentrator temperature.
+- **Uplinks**: received packets by decode status (ok, CRC fail, CRC disabled,
+  invalid data rate), handling outcome (forwarded, ignored, potential beacon),
+  LoRaWAN message type, and NetID (derived from the DevAddr), plus payload
+  bytes.
+- **RF**: RSSI and SNR histograms and min/max/mean/last summaries, plus packet
+  counts and mean RSSI/SNR per frequency and per data rate.
+- **Downlinks**: requested, sent in RX1 or RX2, failed and dropped, transmit
+  errors by type (too early, too late, collision, etc.), and counts by
+  frequency and data rate.
+- **Packet router**: connection state, queue length, uplinks queued, sent,
+  dropped and expired, queue hold time, session offers, reconnects and
+  downlinks received.
+- **Proof of coverage**: beacons transmitted and reported, last beacon transmit
+  power, and witnesses received, deduplicated, submitted and failed.
+
+All counters reset when the gateway restarts.
+
+To print the statistics of a running gateway from the command line:
+
+```
+./helium_gateway stats
+./helium_gateway stats --prometheus
+```
+
+Setting `log_interval` in the `[metrics]` section also logs a one-line
+summary of activity at that interval in seconds.
 
 ## More docs and info
 

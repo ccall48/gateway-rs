@@ -5,6 +5,7 @@ use crate::{
     region_watcher,
     service::{entropy::EntropyService, poc::PocIotService, Reconnect},
     settings::Settings,
+    stats::{self, stats},
     sync, Base64, DecodeError, PacketUp, PublicKey, RegionParams, Result,
 };
 use futures::TryFutureExt;
@@ -187,6 +188,8 @@ impl Beaconer {
                 },
 
             }
+            let connected = self.service.is_connected();
+            stats().update(|s| s.poc.connected = connected);
         }
     }
 
@@ -215,8 +218,14 @@ impl Beaconer {
             self.service.gateway_key().clone(),
         )
         .and_then(|report| self.service.submit_beacon(report))
-        .inspect_err(|err| warn!(beacon_id, %err, "submit poc beacon report"))
-        .inspect_ok(|_| info!(beacon_id, "poc beacon report submitted"))
+        .inspect_err(|err| {
+            warn!(beacon_id, %err, "submit poc beacon report");
+            stats().update(|s| s.poc.beacon_report_failures += 1);
+        })
+        .inspect_ok(|_| {
+            info!(beacon_id, "poc beacon report submitted");
+            stats().update(|s| s.poc.beacon_reports_submitted += 1);
+        })
         .await?;
 
         Ok(beacon)
@@ -267,17 +276,28 @@ impl Beaconer {
         };
 
         let beacon_id = beacon_data.to_b64();
+        stats().update(|s| s.poc.witnesses_received += 1);
 
         // Check if we've seen this beacon before
         if self.last_seen.tag_now(beacon_data.clone()) {
             info!(%beacon_id, "ignoring duplicate or self beacon witness");
+            stats().update(|s| s.poc.witnesses_duplicate += 1);
             return;
         }
 
         let _ = Self::mk_witness_report(packet, beacon_data, self.service.gateway_key().clone())
             .and_then(|report| self.service.submit_witness(report))
-            .inspect_err(|err| warn!(beacon_id, %err, "submit poc witness report"))
-            .inspect_ok(|_| info!(beacon_id, "poc witness report submitted"))
+            .inspect_err(|err| {
+                warn!(beacon_id, %err, "submit poc witness report");
+                stats().update(|s| s.poc.witness_failures += 1);
+            })
+            .inspect_ok(|_| {
+                info!(beacon_id, "poc witness report submitted");
+                stats().update(|s| {
+                    s.poc.witnesses_submitted += 1;
+                    s.poc.last_witness_at = Some(stats::unix_now());
+                });
+            })
             .await;
     }
 

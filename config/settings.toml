@@ -56,3 +56,14 @@ uri = "http://mainnet-router.helium.io:8080/"
 # Maximum number of packets to queue up for the packet router
 queue = 20
 
+# Local statistics endpoint serving LoRaWAN, RF and service statistics at
+# /metrics (Prometheus format) and /stats (JSON). Used by the `stats` command.
+# Do NOT expose this port outside of the host network.
+[metrics]
+# Whether the stats endpoint is disabled. Defaults to false.
+# disable = false
+# Listen address for the stats endpoint. Defaults to "127.0.0.1:4468"
+listen = "127.0.0.1:4468"
+# Interval in seconds at which to log a one line stats summary. Defaults to 0
+# (disabled).
+# log_interval = 300

@@ -1,6 +1,7 @@
 use crate::{
-    beaconer, packet, packet_router, region_watcher, sync, DecodeError, Error, PacketDown,
-    PacketUp, PublicKey, RegionParams, Result, Settings,
+    beaconer, packet, packet_router, region_watcher,
+    stats::{self, stats, DownlinkWindow},
+    sync, DecodeError, Error, PacketDown, PacketUp, PublicKey, RegionParams, Result, Settings,
 };
 use beacon::Beacon;
 use lorawan::PHYPayload;
@@ -132,35 +133,58 @@ impl Gateway {
         match event {
             Event::UnableToParseUdpFrame(e, buf) => {
                 warn!(raw_bytes = ?buf, "ignoring semtech udp parsing error {e}");
+                stats().update(|s| s.forwarder.udp_parse_errors += 1);
             }
             Event::NewClient((mac, addr)) => {
                 info!(%mac, %addr, "new packet forwarder client");
                 self.downlink_mac = mac;
+                stats().update(|s| {
+                    s.forwarder.connected = true;
+                    s.forwarder.connects += 1;
+                    s.forwarder.mac = Some(mac.to_string());
+                });
             }
             Event::UpdateClient((mac, addr)) => {
                 info!(%mac, %addr, "mac existed, but IP updated")
             }
             Event::ClientDisconnected((mac, addr)) => {
-                info!(%mac, %addr, "disconnected packet forwarder")
+                info!(%mac, %addr, "disconnected packet forwarder");
+                stats().update(|s| {
+                    s.forwarder.connected = false;
+                    s.forwarder.disconnects += 1;
+                });
             }
             Event::PacketReceived(rxpk, _gateway_mac) => {
-                match PacketUp::from_rxpk(rxpk, &self.public_key, self.region_params.region) {
+                let packet = PacketUp::from_rxpk(rxpk, &self.public_key, self.region_params.region);
+                if let Ok(packet) = &packet {
+                    stats().record_rx(packet);
+                }
+                match packet {
                     Ok(packet) if packet.is_potential_beacon() => {
+                        stats().update(|s| s.uplink.potential_beacons += 1);
                         self.handle_potential_beacon(packet).await;
                     }
                     Ok(packet) if packet.is_uplink() => {
                         self.handle_uplink(packet, Instant::now()).await
                     }
                     Ok(packet) => {
+                        stats().update(|s| s.uplink.ignored_non_uplink += 1);
                         info!(%packet, "ignoring non-uplink packet");
                     }
                     Err(Error::Decode(DecodeError::CrcDisabled)) => {
+                        stats().update(|s| s.uplink.crc_disabled += 1);
                         debug!("ignoring packet with disabled crc");
                     }
+                    Err(err @ Error::Decode(DecodeError::CrcInvalid)) => {
+                        stats().update(|s| s.uplink.crc_fail += 1);
+                        warn!(%err, "ignoring push_data");
+                    }
                     Err(Error::Decode(DecodeError::InvalidDataRate(datarate))) => {
+                        stats().update(|s| s.uplink.invalid_datarate += 1);
                         debug!(%datarate, "ignoring packet with invalid datarate");
                     }
                     Err(err) => {
+                        stats().update(|s| s.uplink.decode_errors += 1);
                         warn!(%err, "ignoring push_data");
                     }
                 }
@@ -169,7 +193,8 @@ impl Gateway {
                 info!(%mac, "ignoring send to client with unknown MAC")
             }
             Event::StatReceived(stat, mac) => {
-                debug!(%mac, ?stat, "received stat")
+                debug!(%mac, ?stat, "received stat");
+                stats().record_forwarder_stat(&stat);
             }
         };
         Ok(())
@@ -191,6 +216,7 @@ impl Gateway {
                 uplink = %packet,
                 region = %self.region_params,
                 "ignored uplink");
+            stats().update(|s| s.uplink.ignored_no_region += 1);
             return;
         }
         info!(
@@ -198,6 +224,7 @@ impl Gateway {
             uplink = %packet,
             region = %self.region_params,
             "received uplink");
+        stats().update(|s| s.uplink.forwarded += 1);
         self.uplinks.uplink(packet, received).await;
     }
 
@@ -249,6 +276,7 @@ impl Gateway {
                         ?tmst,
                         "beacon transmitted"
                     );
+                    record_beacon_tx(Some(tx_power as i32));
                     responder.send(Ok(BeaconResp {
                         powe: tx_power as i32,
                         tmst: tmst.unwrap_or(0),
@@ -263,6 +291,7 @@ impl Gateway {
                         match power_used {
                             None => {
                                 warn!("packet transmitted with adjusted power, but packet forwarder does not indicate power used.");
+                                record_beacon_tx(None);
                                 responder.send(Err(GatewayError::NoBeaconTxPower.into()));
                             }
                             Some(actual_power) => {
@@ -272,6 +301,7 @@ impl Gateway {
                                     ?tmst,
                                     "beacon transmitted with adjusted power output",
                                 );
+                                record_beacon_tx(Some(actual_power));
                                 responder.send(Ok(BeaconResp {
                                     powe: actual_power,
                                     tmst: tmst.unwrap_or(0),
@@ -281,6 +311,7 @@ impl Gateway {
                         tmst
                     } else {
                         warn!(beacon_id, %err, "failed to transmit beacon");
+                        stats().update(|s| s.poc.beacon_tx_failures += 1);
                         responder.send(Err(GatewayError::BeaconTxFailure.into()));
                         None
                     }
@@ -290,10 +321,12 @@ impl Gateway {
     }
 
     async fn handle_downlink(&mut self, downlink: PacketDown) {
+        stats().update(|s| s.downlink.requested += 1);
         let tx_power = match self.max_tx_power() {
             Ok(tx_power) => tx_power,
             Err(err) => {
                 warn!(%err, "downlink transmit");
+                stats().update(|s| s.downlink.dropped += 1);
                 return;
             }
         };
@@ -308,37 +341,73 @@ impl Gateway {
         let downlink_mac = self.downlink_mac;
 
         tokio::spawn(async move {
-            if let Ok(txpk) = downlink.to_rx1_pull_resp(tx_power) {
-                info!(%downlink_mac, "rx1 downlink {txpk}",);
+            let txpk = match downlink.to_rx1_pull_resp(tx_power) {
+                Ok(txpk) => txpk,
+                Err(err) => {
+                    warn!(%err, "invalid rx1 downlink");
+                    stats().update(|s| s.downlink.dropped += 1);
+                    return;
+                }
+            };
+            info!(%downlink_mac, "rx1 downlink {txpk}",);
 
-                downlink_rx1.set_packet(txpk);
-                match downlink_rx1.dispatch(Some(DOWNLINK_TIMEOUT)).await {
-                    // On a too early or too late error retry on the rx2 slot if available.
-                    Err(SemtechError::Ack(TxAckErr::TooEarly | TxAckErr::TooLate)) => {
-                        if let Ok(Some(txpk)) = downlink.to_rx2_pull_resp(tx_power) {
+            downlink_rx1.set_packet(txpk.clone());
+            match downlink_rx1.dispatch(Some(DOWNLINK_TIMEOUT)).await {
+                // On a too early or too late error retry on the rx2 slot if available.
+                Err(err @ SemtechError::Ack(TxAckErr::TooEarly | TxAckErr::TooLate)) => {
+                    stats().record_downlink_error(stats::downlink_error_label(&err));
+                    match downlink.to_rx2_pull_resp(tx_power) {
+                        Ok(Some(txpk)) => {
                             info!(%downlink_mac, "rx2 downlink {txpk}");
 
-                            downlink_rx2.set_packet(txpk);
+                            downlink_rx2.set_packet(txpk.clone());
                             match downlink_rx2.dispatch(Some(DOWNLINK_TIMEOUT)).await {
-                                Err(SemtechError::Ack(TxAckErr::AdjustedTransmitPower(_, _))) => {
-                                    warn!("rx2 downlink sent with adjusted transmit power");
+                                Ok(_) => {
+                                    stats().record_downlink_sent(DownlinkWindow::Rx2, &txpk);
                                 }
-                                Err(err) => warn!(%err, "ignoring rx2 downlink error"),
-                                _ => (),
+                                Err(
+                                    err @ SemtechError::Ack(TxAckErr::AdjustedTransmitPower(_, _)),
+                                ) => {
+                                    warn!("rx2 downlink sent with adjusted transmit power");
+                                    stats()
+                                        .record_downlink_error(stats::downlink_error_label(&err));
+                                    stats().record_downlink_sent(DownlinkWindow::Rx2, &txpk);
+                                }
+                                Err(err) => {
+                                    warn!(%err, "ignoring rx2 downlink error");
+                                    stats()
+                                        .record_downlink_error(stats::downlink_error_label(&err));
+                                    stats().update(|s| s.downlink.failed += 1);
+                                }
                             }
                         }
+                        _ => stats().update(|s| s.downlink.failed += 1),
                     }
-                    Err(SemtechError::Ack(TxAckErr::AdjustedTransmitPower(_, _))) => {
-                        warn!("rx1 downlink sent with adjusted transmit power");
-                    }
-                    Err(err) => {
-                        warn!(%err, "ignoring rx1 downlink error");
-                    }
-                    Ok(_) => (),
                 }
+                Err(err @ SemtechError::Ack(TxAckErr::AdjustedTransmitPower(_, _))) => {
+                    warn!("rx1 downlink sent with adjusted transmit power");
+                    stats().record_downlink_error(stats::downlink_error_label(&err));
+                    stats().record_downlink_sent(DownlinkWindow::Rx1, &txpk);
+                }
+                Err(err) => {
+                    warn!(%err, "ignoring rx1 downlink error");
+                    stats().record_downlink_error(stats::downlink_error_label(&err));
+                    stats().update(|s| s.downlink.failed += 1);
+                }
+                Ok(_) => stats().record_downlink_sent(DownlinkWindow::Rx1, &txpk),
             }
         });
     }
+}
+
+fn record_beacon_tx(tx_power: Option<i32>) {
+    stats().update(|s| {
+        s.poc.beacons_transmitted += 1;
+        s.poc.last_beacon_at = Some(stats::unix_now());
+        if tx_power.is_some() {
+            s.poc.last_beacon_tx_power = tx_power;
+        }
+    });
 }
 
 pub fn beacon_to_pull_resp(beacon: &Beacon, tx_power: u64) -> Result<pull_resp::TxPk> {

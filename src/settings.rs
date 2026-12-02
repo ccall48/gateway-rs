@@ -40,6 +40,35 @@ pub struct Settings {
     pub router: RouterSettings,
     /// Proof-of-coverage (PoC) settings.
     pub poc: PocSettings,
+    /// Statistics / metrics settings.
+    #[serde(default)]
+    pub metrics: MetricsSettings,
+}
+
+/// Settings for the local statistics (Prometheus / JSON) endpoint.
+#[derive(Debug, Deserialize, Clone)]
+pub struct MetricsSettings {
+    /// Disable the stats endpoint and summary logging (default false)
+    #[serde(default)]
+    pub disable: bool,
+    /// Listen address for the stats HTTP endpoint serving `/metrics`
+    /// (Prometheus) and `/stats` (JSON). Default "127.0.0.1:4468"
+    #[serde(default = "default_metrics_listen")]
+    pub listen: ListenAddress,
+    /// Interval in seconds at which to log a one line stats summary. Defaults
+    /// to 0 which disables summary logging.
+    #[serde(default)]
+    pub log_interval: u64,
+}
+
+impl Default for MetricsSettings {
+    fn default() -> Self {
+        Self {
+            disable: false,
+            listen: default_metrics_listen(),
+            log_interval: 0,
+        }
+    }
 }
 
 /// Settings for log method and level to be used by the running service.
@@ -144,6 +173,10 @@ fn default_listen() -> String {
 
 fn default_api() -> ListenAddress {
     ListenAddress::Address("127.0.0.1:4467".to_string())
+}
+
+fn default_metrics_listen() -> ListenAddress {
+    ListenAddress::Address("127.0.0.1:4468".to_string())
 }
 
 fn default_poc_interval() -> u64 {

@@ -2,6 +2,7 @@ use crate::{
     gateway,
     message_cache::{CacheMessage, MessageCache},
     service::{packet_router::PacketRouterService, Reconnect},
+    stats::stats,
     sync, Base64, PacketUp, PublicKey, Result, Settings,
 };
 use futures::TryFutureExt;
@@ -93,6 +94,7 @@ impl PacketRouter {
                         if self.handle_uplink(packet, received).await.is_err() {
                             self.service.disconnect();
                             warn!("router disconnected");
+                            stats().update(|s| s.router.disconnects += 1);
                             self.reconnect.update_next_time(true);
                         },
                     Some(Message::Status(tx_resp)) => {
@@ -112,6 +114,7 @@ impl PacketRouter {
                 router_message = self.service.recv() => match router_message {
                     Ok(envelope_down_v1::Data::Packet(message)) => self.handle_downlink(message).await,
                     Ok(envelope_down_v1::Data::SessionOffer(message)) => {
+                        stats().update(|s| s.router.session_offers += 1);
                         let session_result = self.handle_session_offer(message).await;
                         if session_result.is_ok() {
                             // (Re)set retry count to max to maximize time to
@@ -128,25 +131,46 @@ impl PacketRouter {
                     }
                     Err(err) => {
                         warn!(?err, "router error");
+                        stats().update(|s| s.router.disconnects += 1);
                         self.reconnect.update_next_time(true);
                     },
                 }
             }
+            self.update_stats();
         }
+    }
+
+    fn update_stats(&self) {
+        let connected = self.service.is_connected();
+        let queue_len = self.store.len() as u64;
+        stats().update(|s| {
+            s.router.connected = connected;
+            s.router.queue_len = queue_len;
+        });
     }
 
     async fn handle_reconnect(&mut self) -> Result {
         // Do not send waiting packets on ok here since we wait for a session
         // offer. Also do not reset the reconnect retry counter since only a
         // session key indicates a good connection
+        stats().update(|s| s.router.reconnects += 1);
         self.service
             .reconnect()
-            .inspect_err(|err| warn!(%err, "failed to reconnect"))
+            .inspect_err(|err| {
+                warn!(%err, "failed to reconnect");
+                stats().update(|s| s.router.reconnect_failures += 1);
+            })
             .await
     }
 
     async fn handle_uplink(&mut self, uplink: PacketUp, received: StdInstant) -> Result {
-        self.store.push_back(uplink, received);
+        let dropped = self.store.push_back(uplink, received).is_some();
+        stats().update(|s| {
+            s.router.uplinks_queued += 1;
+            if dropped {
+                s.router.uplinks_dropped += 1;
+            }
+        });
         if self.service.is_connected() {
             self.send_waiting_packets().await?;
         }
@@ -154,6 +178,7 @@ impl PacketRouter {
     }
 
     async fn handle_downlink(&mut self, message: PacketRouterPacketDownV1) {
+        stats().update(|s| s.router.downlinks_received += 1);
         self.transmit.downlink(message.into()).await;
     }
 
@@ -168,6 +193,7 @@ impl PacketRouter {
         while let (removed, Some(packet)) = self.store.pop_front(STORE_GC_INTERVAL) {
             if removed > 0 {
                 info!(removed, "discarded queued packets");
+                stats().update(|s| s.router.uplinks_expired += removed as u64);
             }
             if let Err(err) = self.send_packet(&packet).await {
                 warn!(%err, "failed to send uplink");
@@ -183,6 +209,15 @@ impl PacketRouter {
 
         let mut uplink: PacketRouterPacketUpV1 = packet.deref().into();
         uplink.hold_time = packet.hold_time().as_millis() as u64;
-        self.service.send_uplink(uplink).await
+        let hold_time = uplink.hold_time as f64;
+        let result = self.service.send_uplink(uplink).await;
+        stats().update(|s| match result {
+            Ok(()) => {
+                s.router.uplinks_sent += 1;
+                s.router.hold_time_ms.record(hold_time);
+            }
+            Err(_) => s.router.uplink_send_errors += 1,
+        });
+        result
     }
 }

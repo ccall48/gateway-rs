@@ -2,7 +2,7 @@ use crate::{
     api::LocalServer,
     beaconer, gateway, packet_router, region_watcher,
     settings::{self, Settings},
-    Result,
+    stats, Result,
 };
 use tracing::info;
 
@@ -40,6 +40,7 @@ pub async fn run(shutdown: &triggered::Listener, settings: &Settings) -> Result 
         gateway.run(shutdown),
         router.run(shutdown),
         api.run(shutdown),
+        stats::server::run(shutdown, &settings.metrics),
     )
     .map(|_| ())
 }
