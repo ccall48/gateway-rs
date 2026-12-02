@@ -302,7 +302,7 @@ impl Writer {
     }
 }
 
-impl<'a> Metric<'a> {
+impl Metric<'_> {
     fn value<V: std::fmt::Display>(self, value: V) {
         let _ = writeln!(self.w.out, "{} {value}", self.name);
     }
