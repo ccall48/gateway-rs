@@ -224,6 +224,21 @@ pub fn downlink_error_label(err: &semtech_udp::server_runtime::Error) -> &'stati
     }
 }
 
+impl StatsSnapshot {
+    /// Packets received with an invalid CRC.
+    ///
+    /// Most packet forwarders drop CRC failures rather than forwarding them,
+    /// so `uplink.crc_fail` alone undercounts. The forwarder's own `rxnb` and
+    /// `rxok` totals include every packet, and also cover any CRC failures it
+    /// did forward, so the larger of the two counts is used.
+    pub fn crc_failures(&self) -> u64 {
+        let fwd = &self.forwarder;
+        fwd.rx_received
+            .saturating_sub(fwd.rx_ok)
+            .max(self.uplink.crc_fail)
+    }
+}
+
 /// Complete set of gateway statistics at a point in time.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StatsSnapshot {
@@ -351,6 +366,10 @@ pub struct DownlinkStats {
     pub dropped: u64,
     pub payload_bytes: u64,
     pub last_sent_at: Option<u64>,
+    /// Downlinks transmitted, but at a lower power than requested. These are
+    /// counted as sent and are not transmit errors.
+    #[serde(default)]
+    pub power_adjusted: u64,
     /// Transmit errors reported by the packet forwarder, by error
     pub errors: BTreeMap<String, u64>,
     pub by_datarate: BTreeMap<String, u64>,
@@ -541,6 +560,19 @@ pub fn net_id(dev_addr: u32) -> u32 {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn crc_failures() {
+        let mut snap = StatsSnapshot::default();
+        // Forwarder dropped CRC failures; the gateway never saw them
+        snap.forwarder.rx_received = 28_674;
+        snap.forwarder.rx_ok = 11_214;
+        assert_eq!(17_460, snap.crc_failures());
+        // No forwarder stat reports yet: fall back to the gateway's count
+        snap.forwarder = ForwarderStats::default();
+        snap.uplink.crc_fail = 3;
+        assert_eq!(3, snap.crc_failures());
+    }
 
     #[test]
     fn net_id_from_dev_addr() {

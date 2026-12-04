@@ -42,6 +42,11 @@ pub fn render(s: &StatsSnapshot) -> String {
     .label("status", "crc_ok", fwd.rx_ok)
     .label("status", "forwarded", fwd.rx_forwarded);
     w.counter(
+        "rx_crc_failures_total",
+        "Radio packets received with an invalid CRC, including those the packet forwarder dropped",
+    )
+    .value(s.crc_failures());
+    w.counter(
         "forwarder_tx_packets_total",
         "Downlink packets reported by the packet forwarder",
     )
@@ -129,6 +134,11 @@ pub fn render(s: &StatsSnapshot) -> String {
         .label("outcome", "rx2_sent", dl.rx2_sent)
         .label("outcome", "failed", dl.failed)
         .label("outcome", "dropped", dl.dropped);
+    w.counter(
+        "downlinks_power_adjusted_total",
+        "Downlinks transmitted at a lower power than requested",
+    )
+    .value(dl.power_adjusted);
     w.counter(
         "downlink_errors_total",
         "Downlink transmit errors reported by the packet forwarder",

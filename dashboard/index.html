@@ -548,13 +548,33 @@ dialog .lead { margin: 0 0 18px; color: var(--text-2); font-size: 13px; }
     }
   }
 
+  // CRC failures: most forwarders drop them before the gateway sees them, so
+  // use the forwarder's rxnb - rxok totals when they are larger.
+  function crcFailures(snap) {
+    const fwd = snap.forwarder || {};
+    return Math.max((fwd.rx_received || 0) - (fwd.rx_ok || 0), snap.uplink.crc_fail || 0);
+  }
+  function rxErrors(snap) {
+    const up = snap.uplink;
+    return crcFailures(snap) + up.invalid_datarate + up.decode_errors;
+  }
+  // Older gateways counted power-adjusted downlinks as transmit errors.
+  function powerAdjusted(dl) {
+    return dl.power_adjusted ?? (dl.errors?.adjusted_tx_power || 0);
+  }
+  function txErrors(dl) {
+    const out = { ...(dl.errors || {}) };
+    delete out.adjusted_tx_power;
+    return out;
+  }
+
   function sampleOf(snap) {
     const up = snap.uplink, dl = snap.downlink;
     return {
       t: Date.now(),
       uptime: snap.uptime_secs,
       received: up.received,
-      errors: up.crc_fail + up.invalid_datarate + up.decode_errors,
+      errors: rxErrors(snap),
       forwarded: up.forwarded,
       downlinks: dl.rx1_sent + dl.rx2_sent,
       rssiCount: snap.rf.rssi.count,
@@ -966,7 +986,7 @@ dialog .lead { margin: 0 0 18px; color: var(--text-2); font-size: 13px; }
     }
     const up = snap.uplink, rf = snap.rf, dl = snap.downlink, r = snap.router, poc = snap.poc, fwd = snap.forwarder, g = snap.gateway || {};
     const rx = currentRate(l, "received");
-    const rxBad = up.crc_fail + up.invalid_datarate + up.decode_errors;
+    const rxBad = rxErrors(snap);
     const dlSent = dl.rx1_sent + dl.rx2_sent;
 
     const keyChip = g.key ? h("span", { class: "mono keychip", title: `${g.key}\nClick to copy`, onclick: () => copy(g.key) }, shortKey(g.key)) : null;
@@ -988,7 +1008,7 @@ dialog .lead { margin: 0 0 18px; color: var(--text-2); font-size: 13px; }
     const tiles = h("div", { class: "tiles" },
       tile("Packets received", fmtCompact(up.received), null, rateNote(rx)),
       tile("Forwarded to router", fmtCompact(up.forwarded), null, up.received ? `${fmtPct(pct(up.forwarded, up.received))} of received` : ""),
-      tile("Receive errors", fmtPct(pct(rxBad, up.received + rxBad)), null, `${fmtInt(up.crc_fail)} CRC · ${fmtInt(up.invalid_datarate)} data rate`),
+      tile("Receive errors", fmtPct(pct(rxBad, up.received + rxBad)), null, `${fmtInt(crcFailures(snap))} CRC · ${fmtInt(up.invalid_datarate)} data rate`),
       tile("Downlinks sent", fmtCompact(dlSent), null, `${fmtInt(dl.rx1_sent)} RX1 · ${fmtInt(dl.rx2_sent)} RX2 · ${fmtInt(dl.failed)} failed`),
       tile("Mean RSSI", fmt1(rf.rssi.mean), "dBm", rf.rssi.count ? `${fmt1(rf.rssi.min)} to ${fmt1(rf.rssi.max)} dBm` : "No packets yet"),
       tile("Mean SNR", fmt1(rf.snr.mean), "dB", rf.snr.count ? `${fmt1(rf.snr.min)} to ${fmt1(rf.snr.max)} dB` : "No packets yet"));
@@ -1017,11 +1037,12 @@ dialog .lead { margin: 0 0 18px; color: var(--text-2); font-size: 13px; }
         ["Sent in RX2", fmtInt(dl.rx2_sent)],
         ["Failed", fmtInt(dl.failed)],
         ["Dropped", fmtInt(dl.dropped)],
+        ["Sent at reduced power", fmtInt(powerAdjusted(dl))],
         ["Success rate", fmtPct(pct(dlSent, dl.requested))],
         ["Last sent", fmtAgo(dl.last_sent_at)],
       ]),
       h("div", { class: "subhead", text: "Transmit errors" }),
-      hbars(mapEntries(dl.errors, (k) => DL_ERRORS[k] || k), { empty: "No transmit errors" }));
+      hbars(mapEntries(txErrors(dl), (k) => DL_ERRORS[k] || k), { empty: "No transmit errors" }));
 
     const routerPanel = panel("Packet router", "Uplink delivery to the LoRaWAN network server",
       kv([

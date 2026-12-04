@@ -163,7 +163,7 @@ async fn log_summaries(shutdown: &triggered::Listener, interval_secs: u64) {
 fn log_summary(prev: &StatsSnapshot, cur: &StatsSnapshot) {
     let delta = |cur: u64, prev: u64| cur.saturating_sub(prev);
     let dl_sent = |s: &StatsSnapshot| s.downlink.rx1_sent + s.downlink.rx2_sent;
-    let rx_bad = |s: &StatsSnapshot| s.uplink.crc_fail + s.uplink.invalid_datarate;
+    let rx_bad = |s: &StatsSnapshot| s.crc_failures() + s.uplink.invalid_datarate;
     // Mean signal over the interval from the change in running sums
     let interval_mean = |cur: &super::Summary, prev: &super::Summary| {
         let n = cur.count.saturating_sub(prev.count);

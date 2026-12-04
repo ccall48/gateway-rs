@@ -367,12 +367,9 @@ impl Gateway {
                                 Ok(_) => {
                                     stats().record_downlink_sent(DownlinkWindow::Rx2, &txpk);
                                 }
-                                Err(
-                                    err @ SemtechError::Ack(TxAckErr::AdjustedTransmitPower(_, _)),
-                                ) => {
+                                Err(SemtechError::Ack(TxAckErr::AdjustedTransmitPower(_, _))) => {
                                     warn!("rx2 downlink sent with adjusted transmit power");
-                                    stats()
-                                        .record_downlink_error(stats::downlink_error_label(&err));
+                                    stats().update(|s| s.downlink.power_adjusted += 1);
                                     stats().record_downlink_sent(DownlinkWindow::Rx2, &txpk);
                                 }
                                 Err(err) => {
@@ -386,9 +383,9 @@ impl Gateway {
                         _ => stats().update(|s| s.downlink.failed += 1),
                     }
                 }
-                Err(err @ SemtechError::Ack(TxAckErr::AdjustedTransmitPower(_, _))) => {
+                Err(SemtechError::Ack(TxAckErr::AdjustedTransmitPower(_, _))) => {
                     warn!("rx1 downlink sent with adjusted transmit power");
-                    stats().record_downlink_error(stats::downlink_error_label(&err));
+                    stats().update(|s| s.downlink.power_adjusted += 1);
                     stats().record_downlink_sent(DownlinkWindow::Rx1, &txpk);
                 }
                 Err(err) => {
